@@ -36,19 +36,13 @@ function createSymbolFingerprint(
   return crypto.createHash('sha256').update(raw).digest('hex');
 }
 
-/**
- * 🔒 MIGRATION + SAFETY
- * Converts old stored formats into the new versioned format
- */
 function normalizeAnchor(raw: any): DecisionAnchor | null {
   if (!raw) return null;
 
-  // Already correct format
   if (Array.isArray(raw.versions)) {
     return raw as DecisionAnchor;
   }
 
-  // OLD FORMAT MIGRATION
   return {
     fingerprint: raw.fingerprint,
     symbolName: raw.symbolName,
@@ -72,11 +66,11 @@ async function getSymbolAtCursor(): Promise<vscode.DocumentSymbol | null> {
       editor.document.uri
     )) ?? [];
 
-  const position = editor.selection.active;
+  const pos = editor.selection.active;
 
   function find(list: vscode.DocumentSymbol[]): vscode.DocumentSymbol | null {
     for (const s of list) {
-      if (s.range.contains(position)) {
+      if (s.range.contains(pos)) {
         return find(s.children) ?? s;
       }
     }
@@ -115,16 +109,31 @@ class IntentCodeLensProvider implements vscode.CodeLensProvider {
 
         if (anchor && anchor.versions.length > 0) {
           const latest = anchor.versions[anchor.versions.length - 1];
+          const version = anchor.versions.length;
 
+          // Main intent lens
           lenses.push(
             new vscode.CodeLens(symbol.range, {
-              title: `💡 Intent (v${anchor.versions.length}) • ${latest.risk.toUpperCase()}: ${latest.text}`,
+              title: `💡 Intent (v${version}) • ${latest.risk.toUpperCase()}: ${latest.text}`,
               command: ''
+            })
+          );
+
+          // History lens (separate range!)
+          const historyRange = new vscode.Range(
+            symbol.range.start,
+            symbol.range.start
+          );
+
+          lenses.push(
+            new vscode.CodeLens(historyRange, {
+              title: `🕒 View Intent History`,
+              command: 'intentMemory.viewHistory'
             })
           );
         }
 
-        if (symbol.children && symbol.children.length > 0) {
+        if (symbol.children?.length) {
           walk(symbol.children);
         }
       }
@@ -140,31 +149,27 @@ class IntentCodeLensProvider implements vscode.CodeLensProvider {
 ====================== */
 
 export function activate(context: vscode.ExtensionContext) {
-  console.log('intent-memory activated');
-
   // Register CodeLens
-  const codeLensProvider = new IntentCodeLensProvider(context);
   context.subscriptions.push(
     vscode.languages.registerCodeLensProvider(
       { scheme: 'file' },
-      codeLensProvider
+      new IntentCodeLensProvider(context)
     )
   );
 
-  // Register Command
-  const addIntentCommand = vscode.commands.registerCommand(
-    'intentMemory.add',
-    async () => {
+  // Add Intent
+  context.subscriptions.push(
+    vscode.commands.registerCommand('intentMemory.add', async () => {
       const symbol = await getSymbolAtCursor();
       if (!symbol) {
-        vscode.window.showWarningMessage('No code symbol found');
+        vscode.window.showWarningMessage('No symbol found');
         return;
       }
 
-      const intentText = await vscode.window.showInputBox({
+      const text = await vscode.window.showInputBox({
         prompt: `Why does "${symbol.name}" exist?`
       });
-      if (!intentText) return;
+      if (!text) return;
 
       const risk = await vscode.window.showQuickPick(
         ['low', 'medium', 'high'],
@@ -176,12 +181,13 @@ export function activate(context: vscode.ExtensionContext) {
       const fingerprint = createSymbolFingerprint(repoId, symbol);
       const key = `intentMemory.${repoId}.${fingerprint}`;
 
-      const rawExisting = context.globalState.get<any>(key);
-      const existing = normalizeAnchor(rawExisting);
+      const existing = normalizeAnchor(
+        context.globalState.get<any>(key)
+      );
 
       const newVersion: IntentVersion = {
-        text: intentText,
-        risk: risk as 'low' | 'medium' | 'high',
+        text,
+        risk: risk as any,
         createdAt: Date.now()
       };
 
@@ -202,10 +208,44 @@ export function activate(context: vscode.ExtensionContext) {
       vscode.window.showInformationMessage(
         `Intent saved (v${anchor.versions.length}) for ${symbol.name}`
       );
-    }
+    })
   );
 
-  context.subscriptions.push(addIntentCommand);
+  // View History
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      'intentMemory.viewHistory',
+      async () => {
+        const symbol = await getSymbolAtCursor();
+        if (!symbol) return;
+
+        const repoId = vscode.workspace.name ?? 'unknown-repo';
+        const fingerprint = createSymbolFingerprint(repoId, symbol);
+        const key = `intentMemory.${repoId}.${fingerprint}`;
+
+        const anchor = normalizeAnchor(
+          context.globalState.get<any>(key)
+        );
+
+        if (!anchor || anchor.versions.length === 0) {
+          vscode.window.showInformationMessage('No intent history');
+          return;
+        }
+
+        const items = anchor.versions
+          .map((v, i) => ({
+            label: `v${i + 1} • ${v.risk.toUpperCase()}`,
+            description: v.text,
+            detail: new Date(v.createdAt).toLocaleString()
+          }))
+          .reverse();
+
+        await vscode.window.showQuickPick(items, {
+          title: `Intent History — ${symbol.name}`
+        });
+      }
+    )
+  );
 }
 
 export function deactivate() {}

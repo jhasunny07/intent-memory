@@ -10,7 +10,8 @@
     "Other"
   ],
   "activationEvents": [
-  "onCommand:intentMemory.add"
+  "onCommand:intentMemory.add",
+  "onCommand:intentMemory.viewHistory"
 ],
 
   "main": "./dist/extension.js",
@@ -19,6 +20,10 @@
     {
       "command": "intentMemory.add",
       "title": "Add Intent Memory"
+    },
+    {
+      "command": "intentMemory.viewHistory",
+      "title": "View Intent Memory History"
     }
   ],
   "menus": {
