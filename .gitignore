@@ -1,0 +1,21 @@
+out
+dist
+node_modules
+.vscode-test/
+*.vsix
+
+
+# Node
+node_modules/
+
+# VS Code
+.vscode/
+
+# Build output
+dist/
+out/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
